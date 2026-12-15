@@ -14,7 +14,14 @@ app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173','http:
 DB=Path(__file__).with_name('history.db')
 class Query(BaseModel):
     text: str = Field(min_length=1,max_length=4000)
-    verify: bool = True
+    verify: bool = False
+
+class VerifyQuery(BaseModel):
+    original: str = Field(min_length=1,max_length=4000)
+    translation: str = Field(min_length=1)
+    simplified: str = Field(min_length=1)
+    terms: list[dict] = Field(default_factory=list)
+
 def db():
     c=sqlite3.connect(DB)
     c.execute('CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, created TEXT, payload TEXT)')
@@ -23,7 +30,13 @@ import asyncio, time, logging
 log=logging.getLogger('uvicorn.error')
 
 def providers():
-    return [('openrouter',os.getenv('OPENROUTER_API_KEY',''),os.getenv('OPENROUTER_MODEL','openrouter/free')),('gemini',os.getenv('GEMINI_API_KEY') or os.getenv('AI_API_KEY',''),os.getenv('GEMINI_MODEL') or os.getenv('AI_MODEL','gemini-3.8-flash'))]
+    configs=[('openrouter',os.getenv('OPENROUTER_API_KEY',''),os.getenv('OPENROUTER_MODEL','openrouter/free')),('gemini',os.getenv('GEMINI_API_KEY') or os.getenv('AI_API_KEY',''),os.getenv('GEMINI_MODEL') or os.getenv('AI_MODEL','gemini-3.8-flash'))]
+    preferred=os.getenv('AI_PROVIDER','').strip().lower()
+    if preferred in {'openrouter','gemini'}:
+        configs.sort(key=lambda config:config[0]!=preferred)
+    elif preferred:
+        log.warning('Ignoring unsupported AI_PROVIDER=%s',preferred)
+    return configs
 
 def validate(d, review):
     if review:
@@ -90,6 +103,13 @@ async def translate(q:Query):
             if v['passed']: break
             feedback=v['issues'] or [v['summary']]
         return {'original':original,**result,'verification':v,'attempts':attempt+1,'stages':stages,'provider':provider,'model':model,'elapsed_ms':round((time.monotonic()-start)*1000)}
+
+@app.post('/api/verify')
+async def verify_translation(q:VerifyQuery):
+    start=time.monotonic()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12,connect=4)) as client:
+        verification,provider,model=await ask(client,VERIFY,{'original':q.original,'translation':q.translation,'simplified':q.simplified,'terms':q.terms},review=True)
+    return {'verification':verification,'stage':f'Verification via {provider} / {model}','elapsed_ms':round((time.monotonic()-start)*1000)}
 
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
 if DIST.is_dir():

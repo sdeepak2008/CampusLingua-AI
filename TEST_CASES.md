@@ -11,4 +11,5 @@
 | Blank input | Prevent submission. |
 | Missing API key | Show actionable error. |
 | Successful translation | Appears in history; copy, listen and download work where supported. |
+| Manually verify a quick result | Reviews the current translation without generating it again. |
 | Failed verification | Retry up to three attempts, then flag human review. |
